@@ -1,0 +1,11 @@
+{
+  "version": "1",
+  "status": "{{ if gt (len .Alerts.Firing) 0 }}firing{{ else }}resolved{{ end }}",
+  "truncatedAlerts": {{ .TruncatedAlerts }},
+  "alerts": [
+    {{- range $i, $item := .Alerts -}}
+      {{- if $i }},{{ end -}}
+      {"status": "{{ if eq $item.Status "firing" }}firing{{ else if eq $item.Status "resolved" }}resolved{{ else }}unknown{{ end }}"}
+    {{- end -}}
+  ]
+}

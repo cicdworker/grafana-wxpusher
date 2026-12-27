@@ -1,0 +1,7 @@
+/grafana-wxpusher
+/bearer
+/spt
+/.grafana-wxpusher/
+/.cache/
+/.test/
+__pycache__/
