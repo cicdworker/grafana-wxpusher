@@ -1,8 +1,12 @@
-# Grafana 分组告警提醒 · WxPusher
+# Grafana 与 Prometheus Alertmanager 分组提醒 · WxPusher
 
 三条告警，恢复了两条。手机只显示“已恢复”，就有可能漏掉还在触发的那一条。这个独立适配器把**同一批通知**里的触发数和恢复数分开，发给自己的手机，例如「【磁盘】触发 1 条，恢复 2 条。」
 
 ![三条触发、部分恢复、最后一条恢复和截断通知的区别](batch.png)
+
+**使用 Prometheus Alertmanager？** 直接看 [Webhook v4 本机分组演练](ALERTMANAGER.md)。用两个合成告警试出部分恢复和截断的区别，再决定是否开启手机通知。两个来源使用独立路径、端口和设置目录。
+
+## Grafana Webhook v1
 
 Grafana Alerting 用自带的 Webhook 联系点，适配器在同机监听。标准 JSON 可以直接交给适配器。你只需为每个联系点起一个可以公开的别名。原始标签、指标值、注释、面板链接和告警正文都不会转发给 WxPusher。
 

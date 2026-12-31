@@ -1,4 +1,4 @@
-// A loopback-only Grafana webhook adapter. No flags means offline replay.
+// A loopback-only adapter for Grafana and Prometheus Alertmanager. No flags means offline replay.
 package main
 
 import (
@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -33,8 +34,31 @@ var (
 	bearerPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{32,128}$`)
 	tokenPattern  = regexp.MustCompile(`^SPT_[a-zA-Z0-9_-]+$`)
 	badSecret     = errors.New("check the private configuration directory and file")
-	badAlert      = errors.New("invalid Grafana v1 payload")
+	badAlert      = errors.New("invalid webhook payload for selected source")
 )
+
+// One listener accepts exactly one path and one webhook version. A new source
+// cannot fall back to another source's private files, even on a shared host.
+type profile struct {
+	path, version, directory, defaultAlias string
+	defaultPort                            int
+}
+
+var (
+	grafana      = profile{"/grafana", "1", ".grafana-wxpusher", "Grafana", 9187}
+	alertmanager = profile{"/alertmanager", "4", ".alertmanager-wxpusher", "Alertmanager", 19187}
+)
+
+func sourceProfile(source string) (profile, error) {
+	switch source {
+	case "grafana":
+		return grafana, nil
+	case "alertmanager":
+		return alertmanager, nil
+	default:
+		return profile{}, errors.New("source must be grafana or alertmanager")
+	}
+}
 
 // Deliberately omit labels, annotations, links, titles and raw messages.
 type notification struct {
@@ -46,9 +70,9 @@ type notification struct {
 	} `json:"alerts"`
 }
 
-func describe(body []byte, alias string) (string, error) {
+func (p profile) describe(body []byte, alias string) (string, error) {
 	var n notification
-	if json.Unmarshal(body, &n) != nil || n.Version != "1" || len(n.Alerts) == 0 ||
+	if json.Unmarshal(body, &n) != nil || n.Version != p.version || len(n.Alerts) == 0 ||
 		n.Truncated == nil || *n.Truncated < 0 || !aliasPattern.MatchString(alias) {
 		return "", badAlert
 	}
@@ -167,13 +191,14 @@ func push(ctx context.Context, c *http.Client, spt, text string) bool {
 }
 
 type adapter struct {
+	profile       profile
 	alias, bearer string
 	preview       io.Writer
 	deliver       func(context.Context, string) bool
 }
 
 func (a adapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/grafana" || r.URL.RawQuery != "" {
+	if r.URL.EscapedPath() != a.profile.path || r.URL.RawQuery != "" || r.URL.ForceQuery {
 		w.WriteHeader(404)
 		return
 	}
@@ -196,7 +221,7 @@ func (a adapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(413)
 		return
 	}
-	text, err := describe(raw, a.alias)
+	text, err := a.profile.describe(raw, a.alias)
 	if err != nil {
 		w.WriteHeader(400)
 		return
@@ -218,12 +243,28 @@ var samples = []string{
 }
 
 func run() error {
-	listen := flag.Bool("listen", false, "serve local Grafana on 127.0.0.1")
+	source := flag.String("source", "grafana", "webhook source: grafana or alertmanager")
+	listen := flag.Bool("listen", false, "serve on 127.0.0.1")
 	send := flag.Bool("send", false, "actually send personal notifications (requires -listen)")
 	alias := flag.String("alias", "", "public alias for this contact point")
-	port := flag.Int("port", 9187, "loopback port for this contact point")
+	var port int
+	flag.Func("port", "loopback port (Grafana 9187, Alertmanager 19187)", func(raw string) error {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1024 || n > 65535 {
+			return errors.New("expected a port between 1024 and 65535")
+		}
+		port = n
+		return nil
+	})
 	flag.Parse()
-	if flag.NArg() != 0 || *port < 1024 || *port > 65535 || (*alias != "" && !aliasPattern.MatchString(*alias)) {
+	p, err := sourceProfile(*source)
+	if err != nil {
+		return err
+	}
+	if port == 0 {
+		port = p.defaultPort
+	}
+	if flag.NArg() != 0 || (*alias != "" && !aliasPattern.MatchString(*alias)) {
 		return errors.New("check the public alias, port and arguments")
 	}
 	if !*listen {
@@ -234,7 +275,8 @@ func run() error {
 			*alias = "演练"
 		}
 		for _, s := range samples {
-			text, err := describe([]byte(s), *alias)
+			raw := strings.Replace(s, `"version":"1"`, `"version":"`+p.version+`"`, 1)
+			text, err := p.describe([]byte(raw), *alias)
 			if err != nil {
 				return err
 			}
@@ -243,18 +285,18 @@ func run() error {
 		return nil
 	}
 	if *alias == "" {
-		*alias = "Grafana"
+		*alias = p.defaultAlias
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) {
 		return badSecret
 	}
-	dir := filepath.Join(home, ".grafana-wxpusher")
+	dir := filepath.Join(home, p.directory)
 	bearer, err := readSecret(dir, "bearer")
 	if err != nil {
 		return err
 	}
-	a := adapter{alias: *alias, bearer: bearer, preview: os.Stdout}
+	a := adapter{profile: p, alias: *alias, bearer: bearer, preview: os.Stdout}
 	mode := "本地预览"
 	if *send {
 		if _, err = readSecret(dir, "spt"); err != nil {
@@ -268,7 +310,7 @@ func run() error {
 		mode = "已启用实发"
 	}
 	srv := http.Server{
-		Addr: fmt.Sprintf("127.0.0.1:%d", *port), Handler: a,
+		Addr: fmt.Sprintf("127.0.0.1:%d", port), Handler: a,
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 6 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: 25 * time.Second,
 		MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0),
@@ -277,7 +319,7 @@ func run() error {
 	if err != nil {
 		return errors.New("check the local listener and port")
 	}
-	fmt.Printf("%s · http://%s/grafana\n", mode, srv.Addr)
+	fmt.Printf("%s · http://%s%s\n", mode, srv.Addr, p.path)
 	if srv.Serve(listener) != nil {
 		return errors.New("check the local listener and port")
 	}

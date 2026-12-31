@@ -34,6 +34,19 @@ class LocalSetupTests(unittest.TestCase):
                 save_secret.create(name)
             self.assertEqual(file.read_text(), value)
 
+    def test_source_isolation(self):
+        self.input.return_value = "a" * 48
+        save_secret.create("bearer", "alertmanager")
+        self.assertEqual((self.home / ".alertmanager-wxpusher" / "bearer").read_text(), "a" * 48)
+        self.assertFalse(self.directory.exists())
+        self.input.return_value = "b" * 48
+        save_secret.create("bearer")
+        self.assertEqual((self.directory / "bearer").read_text(), "b" * 48)
+        self.assertEqual((self.home / ".alertmanager-wxpusher" / "bearer").read_text(), "a" * 48)
+        with self.assertRaises(SystemExit):
+            save_secret.create("spt", "../other")
+        self.assertEqual(self.input.call_count, 2)
+
     def test_bearer_is_not_spt(self):
         self.input.return_value = "SPT_" + "x" * 48
         with self.assertRaises(SystemExit):

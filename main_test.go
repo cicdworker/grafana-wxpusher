@@ -26,7 +26,7 @@ func TestOfflineExamples(t *testing.T) {
 		t.Fatal("example count")
 	}
 	for i, s := range samples {
-		got, err := describe([]byte(s), "演练")
+		got, err := grafana.describe([]byte(s), "演练")
 		if err != nil || got != want[i] {
 			t.Fatalf("sample %d: %s", i, got)
 		}
@@ -45,12 +45,12 @@ func TestInvalid(t *testing.T) {
 		`{"version":"1","status":"firing","truncatedAlerts":0,"alerts":[{"status":"pending"}]}`,
 		`{"version":"4","status":"firing","truncatedAlerts":0,"alerts":[{"status":"firing"}]}`,
 	} {
-		if _, err := describe([]byte(s), "Grafana"); err == nil {
+		if _, err := grafana.describe([]byte(s), "Grafana"); err == nil {
 			t.Fatalf("accepted: %q", s)
 		}
 	}
 	for _, v := range []string{"", "SPT_demo", "x\ny", "https://demo.invalid", strings.Repeat("云", 17)} {
-		if _, err := describe([]byte(samples[0]), v); err == nil {
+		if _, err := grafana.describe([]byte(samples[0]), v); err == nil {
 			t.Fatal("invalid alias accepted")
 		}
 	}
@@ -84,8 +84,8 @@ func TestGrafanaTemplate(t *testing.T) {
 		if err := tmpl.Execute(&b, data); err != nil {
 			t.Fatal(err)
 		}
-		got, err := describe(b.Bytes(), "演练")
-		want, _ := describe([]byte(s), "演练")
+		got, err := grafana.describe(b.Bytes(), "演练")
+		want, _ := grafana.describe([]byte(s), "演练")
 		if err != nil || strings.Contains(b.String(), "private") || got != want {
 			t.Fatalf("template %d", i)
 		}
@@ -160,7 +160,7 @@ func exercise(a adapter, body string, edit func(*http.Request)) *httptest.Respon
 
 func TestPreviewAndSend(t *testing.T) {
 	var b bytes.Buffer
-	a := adapter{alias: "磁盘", bearer: "sample-local", preview: &b}
+	a := adapter{profile: grafana, alias: "磁盘", bearer: "sample-local", preview: &b}
 	out := exercise(a, incoming, nil)
 	if out.Code != 204 || b.String() != "本地预览 "+wantText+"\n" || out.Body.Len() != 0 {
 		t.Fatal("bad preview")
@@ -188,7 +188,7 @@ func TestPreviewAndSend(t *testing.T) {
 }
 
 func TestRequestGuards(t *testing.T) {
-	a := adapter{alias: "磁盘", bearer: "local", deliver: func(context.Context, string) bool { t.Fatal("unexpected send"); return false }}
+	a := adapter{profile: grafana, alias: "磁盘", bearer: "local", deliver: func(context.Context, string) bool { t.Fatal("unexpected send"); return false }}
 	for _, tc := range []struct {
 		name string
 		body string

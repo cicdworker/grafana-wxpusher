@@ -8,13 +8,13 @@ import sys
 import warnings
 
 
-def create(name):
-    if os.name != "posix" or name not in ("bearer", "spt"):
-        raise SystemExit("Usage: python3 -I save_secret.py bearer|spt")
+def create(name, source="grafana"):
+    if os.name != "posix" or source not in ("grafana", "alertmanager") or name not in ("bearer", "spt"):
+        raise SystemExit("Usage: python3 -I save_secret.py bearer|spt [grafana|alertmanager]")
     home = Path.home()
     if not home.is_absolute():
         raise SystemExit("Check your home directory.")
-    directory = home / ".grafana-wxpusher"
+    directory = home / f".{source}-wxpusher"
     directory.mkdir(mode=0o700, exist_ok=True)
     folder = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -40,7 +40,9 @@ def create(name):
 
 if __name__ == "__main__":
     try:
-        create(sys.argv[1] if len(sys.argv) == 2 else "")
+        if len(sys.argv) not in (2, 3):
+            raise SystemExit("Usage: python3 -I save_secret.py bearer|spt [grafana|alertmanager]")
+        create(*sys.argv[1:])
     except FileExistsError:
         raise SystemExit("Already configured. No overwrite.")
     except (OSError, EOFError, getpass.GetPassWarning):

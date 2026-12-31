@@ -1,0 +1,25 @@
+# Complete configuration for a disposable localhost lab ONLY.
+# Never load this file into a live instance. Unmatched alerts are discarded.
+route:
+  receiver: lab-ignore
+  group_by: [alertname]
+  group_wait: 1s
+  group_interval: 3s
+  repeat_interval: 10m
+  routes:
+    - receiver: local-preview
+      matchers:
+        - 'alertname="LocalBatchDemo"'
+
+receivers:
+  - name: lab-ignore
+  - name: local-preview
+    webhook_configs:
+      - url: http://127.0.0.1:19187/alertmanager
+        send_resolved: true
+        max_alerts: 0
+        http_config:
+          follow_redirects: false
+          authorization:
+            type: Bearer
+            credentials_file: bearer
